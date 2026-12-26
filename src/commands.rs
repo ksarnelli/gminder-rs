@@ -339,6 +339,8 @@ pub fn import_client(handle: AppHandle, app: State<App>, json: String) -> Reply<
 pub fn open_setup_page(page: String) -> Reply<()> {
     windows::open_link(match page.as_str() {
         "api" => "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com",
+        "personal" => "https://console.cloud.google.com/auth/overview/personal",
+        "overview" => "https://console.cloud.google.com/auth/overview",
         "audience" => "https://console.cloud.google.com/auth/audience",
         "client" => "https://console.cloud.google.com/auth/clients",
         _ => return Err("There's no such page.".into()),

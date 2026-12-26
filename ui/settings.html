@@ -44,11 +44,12 @@
         <details id="setup" class="line">
           <summary>How to get one (once, about five minutes)</summary>
           <ol>
-            <li><button class="link" data-setup="api">Enable the Google Calendar API</button> in a new or existing Google Cloud project.</li>
-            <li>Set up the consent screen as an <b>External</b> app, then <button class="link" data-setup="audience">publish it</button>. If you leave it in testing, Google signs you out every 7 days.</li>
+            <li>Sign in to Google Cloud with the account whose calendar you use, make a project, and <button class="link" data-setup="api">enable the Google Calendar API</button>.</li>
+            <li><button class="link" data-setup="personal">Set the app up in Personal mode</button>. Any name will do.</li>
             <li><button class="link" data-setup="client">Create a client</button> of type <b>Desktop app</b> and download its JSON file.</li>
-            <li>Import the file here, then sign in. Google warns that the app isn't verified; that's expected, because it's your own.</li>
+            <li>Import the file here, then sign in.</li>
           </ol>
+          <p class="muted small">No Personal mode? <button class="link" data-setup="overview">Click Get started</button>, choose <b>External</b> as the audience and finish the form. Then click <b>Publish app</b> on the <button class="link" data-setup="audience">Audience page</button>, or Google signs you out every 7 days. When you sign in, Google will warn that the app isn't verified; that's expected, because it's your own.</p>
         </details>
       </div>
       <p class="muted small">GMinder reads your calendar list and events, and adds the events you type in. Google's permission for that also covers changing events, which GMinder never does. Your sign-in, OAuth client and saved events are encrypted for your Windows account.</p>

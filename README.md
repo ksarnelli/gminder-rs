@@ -19,15 +19,20 @@ setting off, sign out, exit, and delete the exe and the data folder named under 
 You need a Google OAuth client of your own. It's free and takes about five minutes, once.
 **Settings > Account** has links to each page.
 
-1. In [Google Cloud](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com),
-   make a project and enable the **Google Calendar API**.
-2. Set up the consent screen as an **External** app, then
-   [publish it](https://console.cloud.google.com/auth/audience). Left in testing, Google ends
-   your sign-in every 7 days.
+1. Sign in to Google Cloud with the account whose calendar you use, make a project, and
+   [enable the Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com).
+2. [Set the app up in Personal mode](https://console.cloud.google.com/auth/overview/personal). Any
+   name will do.
 3. [Create a client](https://console.cloud.google.com/auth/clients) of type **Desktop app** and
    download its JSON file.
-4. In GMinder, import the file and sign in. Google warns that the app isn't verified. That's
-   expected: the app is yours.
+4. In GMinder, import the file and sign in.
+
+If Google doesn't offer Personal mode, click **Get started** on the
+[overview page](https://console.cloud.google.com/auth/overview), choose **External** as the audience
+and finish the form. Then click **Publish app** on the
+[Audience page](https://console.cloud.google.com/auth/audience); left in testing, Google ends your
+sign-in every 7 days. Google will also warn that the app isn't verified, which is expected: it's
+yours.
 
 On the first sign-in, GMinder reads the original app's `calendar.xml`, if there is one, and carries
 over which calendars were on, their names, and what you had dismissed. It never changes that file.
