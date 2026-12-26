@@ -61,8 +61,9 @@ impl Legacy {
         }
     }
 
-    pub fn apply_dismissed(&self, agenda: &mut Agenda) {
-        for event in &mut agenda.events {
+    pub fn apply_dismissed(&self, agenda: &mut Agenda, calendar_id: &str) {
+        let events = agenda.events.iter_mut();
+        for event in events.filter(|e| e.calendar_id == calendar_id) {
             let key = (event.calendar_id.clone(), event.id.clone());
             if self.dismissed.contains(&key) {
                 event.status = Status::Dismissed;
@@ -119,7 +120,7 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            events: vec![],
+            ..Default::default()
         };
         legacy.apply_calendars(&mut agenda);
         assert_eq!(agenda.calendars[0].custom_name.as_deref(), Some("Mine"));

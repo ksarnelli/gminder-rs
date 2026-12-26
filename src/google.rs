@@ -220,7 +220,8 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String>> {
         .ok()?;
     let mut request = Vec::new();
     let mut chunk = [0u8; 2048];
-    while !request.contains(&b'\n') && request.len() < 16 * 1024 {
+    // Read all the headers: closing with some unread would reset the browser's connection.
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") && request.len() < 64 * 1024 {
         match stream.read(&mut chunk) {
             Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
             _ => break,
@@ -433,6 +434,9 @@ impl Session {
         match response.status() {
             status if status.is_success() => Ok(response.json()?),
             StatusCode::UNAUTHORIZED => Err(Error::SignIn),
+            StatusCode::FORBIDDEN if is_rate_limit(&response.text().unwrap_or_default()) => {
+                Err(Error::other("Google asked us to slow down"))
+            }
             StatusCode::FORBIDDEN => Err(Error::other(
                 "Google refused access. Is the Calendar API enabled, and may you edit this calendar?",
             )),
@@ -496,6 +500,16 @@ impl Session {
     }
 }
 
+/// Google reports its rate limits as "forbidden", like missing permissions.
+fn is_rate_limit(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
+        matches!(
+            v["error"]["errors"][0]["reason"].as_str(),
+            Some("rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded")
+        )
+    })
+}
+
 fn events_url(calendar_id: &str, action: Option<&str>) -> Url {
     let mut url = Url::parse(API_URL).expect("constant URL");
     // `push` escapes the ID, so it can't reach another part of the API.
@@ -528,7 +542,10 @@ fn convert_calendar(c: ApiCalendar) -> Calendar {
             .filter(|color| crate::store::is_color(color))
             .unwrap_or_else(|| "#4285f4".into()),
         enabled: c.selected,
-        writable: matches!(c.access_role.as_str(), "owner" | "writer"),
+        writable: matches!(
+            c.access_role.as_str(),
+            "owner" | "writer" | "writerWithoutPrivateAccess"
+        ),
         default_reminders: popups(c.default_reminders),
         id: c.id,
         ..Default::default()
@@ -572,18 +589,27 @@ fn convert_event(e: ApiEvent, calendar: &Calendar) -> Option<Event> {
             })
             .collect(),
         status: Status::Future,
+        known_ahead: false,
+        missed: false,
     })
 }
 
 /// Opening a link hands it to Windows, which would just as happily start a program or reach
 /// for a file share. Only ordinary secure web pages get through.
+///
+/// Returns the link as parsed, which has quotes and spaces escaped. The original text could
+/// otherwise smuggle extra arguments onto the browser's command line.
+pub fn web_link(link: &str) -> Option<String> {
+    let url = Url::parse(link).ok()?;
+    let safe = url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none();
+    safe.then(|| url.into())
+}
+
 pub fn is_web_link(link: &str) -> bool {
-    Url::parse(link).is_ok_and(|u| {
-        u.scheme() == "https"
-            && u.host_str().is_some()
-            && u.username().is_empty()
-            && u.password().is_none()
-    })
+    web_link(link).is_some()
 }
 
 pub fn is_google_link(link: &str) -> bool {
@@ -669,6 +695,16 @@ mod tests {
             assert!(!is_google_link(bad), "{bad}");
         }
         assert!(!is_web_link("file://evil/share/a.exe"));
+        let link = web_link(" https://zoom.us/j/1\" --evil?a=\"b#\"c ").unwrap();
+        assert!(!link.contains(['"', ' ']), "{link}");
+    }
+
+    #[test]
+    fn rate_limits_are_told_from_missing_permission() {
+        let body = |r| format!(r#"{{"error":{{"code":403,"errors":[{{"reason":"{r}"}}]}}}}"#);
+        assert!(is_rate_limit(&body("userRateLimitExceeded")));
+        assert!(!is_rate_limit(&body("forbiddenForNonOrganizer")));
+        assert!(!is_rate_limit("not json"));
     }
 
     #[test]

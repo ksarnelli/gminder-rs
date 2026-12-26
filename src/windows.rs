@@ -9,8 +9,8 @@ use crate::google;
 use crate::store::{Bounds, Theme};
 use ::windows::Win32::UI::Shell::ShellExecuteW;
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    HWND_TOP, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowPos, ShowWindow,
+    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
 };
 use ::windows::core::{HSTRING, w};
 use std::sync::Mutex;
@@ -26,6 +26,9 @@ const FLYOUT_GAP: i32 = 12;
 /// If a page hasn't reported in by then, show its window anyway: a bare window still beats a
 /// missed reminder.
 const SHOW_ANYWAY: Duration = Duration::from_secs(3);
+
+/// How long a window that's closing may still be found.
+const CLOSING_TIME: Duration = Duration::from_millis(300);
 
 /// Held while looking for or creating a window, so that two requests can't both create it.
 static CREATING: Mutex<()> = Mutex::new(());
@@ -49,20 +52,27 @@ fn theme(theme: Theme) -> Option<tauri::Theme> {
 /// Opens a window, or brings it up if it's already there.
 fn open<F>(handle: &AppHandle, label: &'static str, focus: bool, build: F)
 where
-    F: FnOnce(&AppHandle) -> tauri::Result<WebviewWindow> + Send + 'static,
+    F: Fn(&AppHandle) -> tauri::Result<WebviewWindow> + Send + 'static,
 {
     let handle = handle.clone();
     std::thread::spawn(move || {
-        let creating = lock(&CREATING);
-        if let Some(window) = handle.get_webview_window(label) {
-            let mut pending = lock(&PENDING);
-            if let Some(entry) = pending.iter_mut().find(|(l, _)| l == label) {
-                entry.1 |= focus;
-            } else {
-                drop(pending);
+        let mut creating = lock(&CREATING);
+        while let Some(window) = handle.get_webview_window(label) {
+            let waiting = lock(&PENDING)
+                .iter_mut()
+                .find(|(l, _)| l == label)
+                .map(|entry| entry.1 |= focus)
+                .is_some();
+            if !waiting {
                 reveal(&window, focus);
             }
-            return;
+            drop(creating);
+            // It may have been about to close, and an alert must not go down with it.
+            std::thread::sleep(CLOSING_TIME);
+            if handle.get_webview_window(label).is_some() {
+                return;
+            }
+            creating = lock(&CREATING);
         }
         lock(&PENDING).push((label.into(), focus));
         if let Err(e) = build(&handle) {
@@ -131,8 +141,9 @@ pub fn show_main(handle: &AppHandle, focus: bool) {
             .build()?;
         match settings.main_bounds {
             Some(bounds) if is_on_screen(&window, bounds) => {
-                window.set_size(PhysicalSize::new(bounds.width, bounds.height))?;
+                // Position first: moving to a monitor with another scale changes the size.
                 window.set_position(PhysicalPosition::new(bounds.x, bounds.y))?;
+                window.set_size(PhysicalSize::new(bounds.width, bounds.height))?;
             }
             _ => window.center()?,
         }
@@ -279,7 +290,14 @@ pub fn close(handle: &AppHandle, label: &str) {
 pub fn set_on_top(handle: &AppHandle, on_top: bool) {
     for label in ["main", "settings"] {
         if let Some(window) = handle.get_webview_window(label) {
-            let _ = window.set_always_on_top(on_top);
+            // Not through Tauri: it doesn't know about windows `reveal` showed without focus,
+            // and would hide them.
+            if let Ok(hwnd) = window.hwnd() {
+                let place = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+                // SAFETY: as in `reveal`.
+                let _ = unsafe { SetWindowPos(hwnd, Some(place), 0, 0, 0, 0, flags) };
+            }
         }
     }
 }
@@ -292,9 +310,7 @@ pub fn set_theme(handle: &AppHandle, choice: Theme) {
 
 /// Opens a secure web page in the default browser. Everything else is refused.
 pub fn open_link(link: &str) -> Result<(), String> {
-    if !google::is_web_link(link) {
-        return Err("That link isn't a secure web page.".into());
-    }
+    let link = google::web_link(link).ok_or("That link isn't a secure web page.")?;
     if DEMO {
         println!("would open {link}");
         return Ok(());
@@ -357,7 +373,7 @@ pub mod autostart {
     }
 
     pub fn set(on: bool) -> Result<(), String> {
-        if DEMO || on == is_on() {
+        if DEMO || (on && is_on()) {
             return Ok(());
         }
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
@@ -366,7 +382,11 @@ pub mod autostart {
         if on {
             key.set_value(NAME, &command()?).map_err(|e| e.to_string())
         } else {
-            key.delete_value(NAME).map_err(|e| e.to_string())
+            // Even if it names another path, left from before the exe was moved.
+            match key.delete_value(NAME) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            }
         }
     }
 }

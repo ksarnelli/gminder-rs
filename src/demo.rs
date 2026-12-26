@@ -30,6 +30,8 @@ pub fn state() -> State {
                 fired: false,
             }],
             status: Status::Future,
+            known_ahead: false,
+            missed: false,
         }
     };
     let day = |days: i64, hour: i64| {
@@ -113,6 +115,7 @@ pub fn state() -> State {
                     90,
                 ),
             ],
+            snooze_until: None,
         },
         ..Default::default()
     }

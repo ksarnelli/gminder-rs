@@ -9,11 +9,19 @@ const isDue = (event) => event.status !== "future";
 const chosen = () => snapshot.events.filter((e) => selected.has(keyOf(e)));
 const act = (command, args) => invoke(command, args).catch((e) => showBanner(String(e)));
 
+const isActive = (event) => event.status === "soon" || event.status === "now";
+
 function draw(next) {
+  const wasActive = new Set(snapshot?.events.filter(isActive).map(keyOf));
   snapshot = next;
   applyColors(snapshot);
   const present = new Set(snapshot.events.map(keyOf));
   for (const key of selected) if (!present.has(key)) selected.delete(key);
+  if (!present.has(anchor)) anchor = null;
+  // When something comes due, the buttons should be about that, not about a future event that
+  // was still selected. A due selection stays: the user may be about to act on it.
+  const alerted = snapshot.events.some((e) => isActive(e) && !wasActive.has(keyOf(e)));
+  if (alerted && !chosen().some(isDue)) selected.clear();
   if (!selected.size) selectFirstDue();
   drawHeader();
   drawAgenda();
@@ -22,14 +30,13 @@ function draw(next) {
 
 function selectFirstDue() {
   // Only ever something that's due: a second press of Delete must not take out a future event.
-  const running = snapshot.events.filter((e) => e.status === "soon" || e.status === "now");
-  const event = running[0] ?? snapshot.events.find(isDue);
+  const event = snapshot.events.find(isActive) ?? snapshot.events.find(isDue);
   anchor = event ? keyOf(event) : null;
   if (event) selected.add(anchor);
 }
 
 function drawHeader() {
-  const due = snapshot.events.filter((e) => e.status === "soon" || e.status === "now").length;
+  const due = snapshot.events.filter(isActive).length;
   $("#headline").textContent = due ? `${due} reminder${due === 1 ? "" : "s"}` : "Nothing due";
 
   const upcoming = snapshot.events.find((e) => !e.all_day && e.start > Date.now());
@@ -231,4 +238,4 @@ await start((next) => {
   if (!snapshot) fillSnooze(next.snooze_minutes);
   draw(next);
 });
-list.focus();
+if ($("#compose").hidden) list.focus();

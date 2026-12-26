@@ -10,12 +10,12 @@ publish = false
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.13", features = ["custom-protocol", "image-png", "tray-icon"] }
 tauri-plugin-single-instance = "2.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jiff = { version = "0.2", features = ["serde"] }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "form", "query", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "form", "query", "native-tls", "system-proxy"] }
 url = "2.5"
 sha2 = "0.11"
 base64 = "0.23"

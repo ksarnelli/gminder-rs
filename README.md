@@ -8,6 +8,12 @@ This is a from-scratch Rust rewrite of the original [GMinder](https://github.com
 
 ![Reminder window](docs/reminders.png) ![Alert settings](docs/settings.png)
 
+## Installing
+
+Put `gminder.exe` in a folder where it can stay, such as `C:\Tools`, and run it. "Start with
+Windows" remembers that location, so turn it on again if you move the file. To uninstall, turn that
+setting off, sign out, exit, and delete the exe and the data folder named under Security.
+
 ## Setup
 
 You need a Google OAuth client of your own. It's free and takes about five minutes, once.
@@ -48,8 +54,8 @@ A dismissed event stays gone, including any later reminders it has, unless it's 
   your Windows account only. Access tokens are never written to disk.
 - Sign-in uses the system browser with PKCE, a random `state`, and a one-time listener on
   `127.0.0.1`.
-- It asks for two permissions: read the calendar list, and read and write events. Google has no
-  narrower one that allows quick add. GMinder itself never changes or deletes an event.
+- It asks for two permissions: read the calendar list, and read and write events. Quick add needs
+  the second one. GMinder itself never changes or deletes an event.
 - Only `https` links are ever opened, and event links must be on `google.com`.
 - The windows are local pages with a strict content security policy. They can't load anything from
   the network, and each may only call the commands listed for it in `capabilities/`.
@@ -59,11 +65,11 @@ Data is in `%LOCALAPPDATA%\io.github.ksarnelli.gminder`.
 
 ## Building
 
-Needs [Rust](https://rustup.rs) with the MSVC build tools, and `cargo install tauri-cli --locked`.
-There's no Node or npm step.
+Needs [Rust](https://rustup.rs) with the MSVC build tools. There's no Node, npm or Tauri CLI step,
+and no installer: the result is a single exe with everything built in.
 
 ```powershell
-cargo tauri build                  # installer in target\release\bundle\nsis
+cargo build --release              # target\release\gminder.exe
 cargo test
 cargo run --features demo          # made-up events; no account, network or saved data
 ```

@@ -23,6 +23,8 @@ pub enum Status {
 pub enum Alert {
     Soon,
     Now,
+    /// The event came and went unannounced, because the PC was asleep or off.
+    Missed,
 }
 
 /// All-day events have a date and no time zone; everything else is an instant.
@@ -82,6 +84,11 @@ pub struct Event {
     pub reminders: Vec<Reminder>,
     #[serde(default)]
     pub status: Status,
+    /// We knew of the event before it started, so missing it would be our fault.
+    #[serde(default)]
+    pub known_ahead: bool,
+    #[serde(default)]
+    pub missed: bool,
 }
 
 impl Event {
@@ -107,8 +114,17 @@ impl Event {
             } else {
                 Status::Past
             };
-            return (self.status == Status::Now && before != Status::Now).then_some(Alert::Now);
+            return match (before, self.status) {
+                (Status::Now, Status::Now) => None,
+                (_, Status::Now) => Some(Alert::Now),
+                (Status::Future, _) if self.known_ahead => {
+                    self.missed = true;
+                    Some(Alert::Missed)
+                }
+                _ => None,
+            };
         }
+        self.known_ahead = true;
 
         let due = |minutes: i64| start - SignedDuration::from_mins(minutes) <= now;
         let mut newly_fired = false;
@@ -145,6 +161,8 @@ impl Event {
         *self = Event {
             reminders,
             status,
+            known_ahead: self.known_ahead && !moved,
+            missed: self.missed && !moved,
             ..fresh
         };
     }
@@ -176,6 +194,9 @@ pub struct Calendar {
     pub default_reminders: Vec<i64>,
     #[serde(default)]
     pub error: bool,
+    /// What the original app had dismissed here has been taken over.
+    #[serde(default)]
+    pub carried_over: bool,
 }
 
 impl Calendar {
@@ -212,9 +233,18 @@ impl Window {
 pub struct Agenda {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
+    #[serde(default)]
+    pub snooze_until: Option<Timestamp>,
 }
 
 impl Agenda {
+    /// Whether a reminder is out for something that isn't over.
+    pub fn has_active(&self) -> bool {
+        self.visible()
+            .iter()
+            .any(|e| matches!(e.status, Status::Soon | Status::Now))
+    }
+
     pub fn calendar(&self, id: &str) -> Option<&Calendar> {
         self.calendars.iter().find(|c| c.id == id)
     }
@@ -231,6 +261,7 @@ impl Agenda {
                 calendar.custom_color = known.custom_color;
                 calendar.enabled = known.enabled;
                 calendar.error = known.error;
+                calendar.carried_over = known.carried_over;
             }
             self.calendars.push(calendar);
         }
@@ -240,15 +271,12 @@ impl Agenda {
         self.drop_orphans();
     }
 
-    /// Removes events whose calendar is gone or switched off.
+    /// Removes events whose calendar is gone. Those of a calendar that's only switched off stay,
+    /// hidden, so that what was dismissed is still dismissed when it's switched on again.
     pub fn drop_orphans(&mut self) {
-        let on: HashSet<&str> = self
-            .calendars
-            .iter()
-            .filter(|c| c.enabled)
-            .map(|c| c.id.as_str())
-            .collect();
-        self.events.retain(|e| on.contains(e.calendar_id.as_str()));
+        let known: HashSet<&str> = self.calendars.iter().map(|c| c.id.as_str()).collect();
+        self.events
+            .retain(|e| known.contains(e.calendar_id.as_str()));
     }
 
     /// Merges one calendar's complete, successful download.
@@ -285,18 +313,34 @@ impl Agenda {
         soon_minutes: i64,
         dismiss_past: bool,
     ) -> Vec<(Alert, Event)> {
+        let off = self.switched_off();
         let mut alerts: Vec<(Alert, Event)> = Vec::new();
         for event in &mut self.events {
+            if off.contains(&event.calendar_id) {
+                // Keep up silently, so that switching it on doesn't raise everything it missed.
+                event.tick(now, soon_minutes);
+                event.missed = false;
+                continue;
+            }
             if let Some(alert) = event.tick(now, soon_minutes)
                 && !alerts.iter().any(|(_, e)| e.same_meeting(event))
             {
                 alerts.push((alert, event.clone()));
             }
-            if dismiss_past && event.status == Status::Past {
+            // One that went by unannounced stays until the user has seen it.
+            if dismiss_past && event.status == Status::Past && !event.missed {
                 event.status = Status::Dismissed;
             }
         }
         alerts
+    }
+
+    fn switched_off(&self) -> HashSet<String> {
+        self.calendars
+            .iter()
+            .filter(|c| !c.enabled)
+            .map(|c| c.id.clone())
+            .collect()
     }
 
     /// Dismisses events, and their copies on other calendars, given `(calendar, event)` IDs.
@@ -319,18 +363,23 @@ impl Agenda {
 
     /// What to show: undismissed, one entry per meeting, all-day events first within a day.
     pub fn visible(&self) -> Vec<&Event> {
+        let off = self.switched_off();
+        let urgency = |e: &Event| match e.status {
+            Status::Now => 0,
+            Status::Soon => 1,
+            Status::Past => 2,
+            Status::Future | Status::Dismissed => 3,
+        };
         let mut events: Vec<&Event> = self
             .events
             .iter()
-            .filter(|e| e.status != Status::Dismissed)
+            .filter(|e| e.status != Status::Dismissed && !off.contains(&e.calendar_id))
             .collect();
+        // Of a meeting's copies, the most urgent comes first and is the one that's kept. Each
+        // copy can have reminders of its own, and the one that alerted must be the one shown.
         events.sort_by(|a, b| {
-            (a.start.instant(), !a.start.is_date(), &a.title, &a.id).cmp(&(
-                b.start.instant(),
-                !b.start.is_date(),
-                &b.title,
-                &b.id,
-            ))
+            let key = |e: &Event| (e.start.instant(), !e.start.is_date());
+            (key(a), &a.title, urgency(a), &a.id).cmp(&(key(b), &b.title, urgency(b), &b.id))
         });
         let mut seen = HashSet::new();
         events.retain(|e| seen.insert((e.start.instant(), e.start.is_date(), e.title.as_str())));
@@ -402,6 +451,8 @@ mod tests {
                 })
                 .collect(),
             status: Status::Future,
+            known_ahead: false,
+            missed: false,
         }
     }
 
@@ -414,6 +465,7 @@ mod tests {
                 ..Default::default()
             }],
             events,
+            snooze_until: None,
         }
     }
 
@@ -512,7 +564,52 @@ mod tests {
         a.calendars[0].enabled = false;
         a.drop_orphans();
         a.merge_events("cal", vec![event("b", at(10, 11, 0), 30, &[])], window());
-        assert!(a.events.is_empty());
+        assert!(a.events.iter().all(|e| e.id != "b"));
+        assert!(a.visible().is_empty());
+    }
+
+    #[test]
+    fn switching_a_calendar_off_and_on_keeps_dismissals_and_stays_quiet() {
+        let mut a = agenda(vec![
+            event("dismissed", at(10, 12, 0), 30, &[]),
+            event("went by", at(10, 9, 0), 30, &[]),
+        ]);
+        a.tick(at(10, 8, 0), 15, false);
+        a.dismiss(&[("cal".into(), "dismissed".into())]);
+        a.calendars[0].enabled = false;
+        a.drop_orphans();
+        assert!(a.tick(at(10, 10, 0), 15, false).is_empty());
+        a.calendars[0].enabled = true;
+        assert!(a.tick(at(10, 11, 50), 15, false).is_empty());
+        assert_eq!(a.visible().len(), 1);
+    }
+
+    #[test]
+    fn an_event_slept_through_still_alerts() {
+        let mut a = agenda(vec![event("a", at(10, 9, 30), 30, &[10])]);
+        a.tick(at(10, 9, 0), 15, true);
+        let alerts = a.tick(at(10, 11, 0), 15, true);
+        assert_eq!(alerts[0].0, Alert::Missed);
+        assert!(a.tick(at(10, 11, 1), 15, true).is_empty(), "alerts once");
+        assert_eq!(a.visible().len(), 1, "not dismissed before it was seen");
+    }
+
+    #[test]
+    fn events_first_downloaded_after_they_ended_are_silent() {
+        let mut a = agenda(vec![event("a", at(10, 9, 30), 30, &[10])]);
+        assert!(a.tick(at(10, 11, 0), 15, false).is_empty());
+    }
+
+    #[test]
+    fn the_copy_that_alerted_is_the_one_shown() {
+        // The first copy sorts first by ID but has a later reminder.
+        let one = event("a", at(10, 10, 0), 30, &[10]);
+        let mut two = event("a", at(10, 10, 0), 30, &[]);
+        two.id = "b".into();
+        let mut a = agenda(vec![one, two]);
+        assert_eq!(a.tick(at(10, 9, 45), 15, false).len(), 1);
+        assert_eq!(a.visible().len(), 1);
+        assert!(a.has_active());
     }
 
     #[test]

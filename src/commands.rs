@@ -104,8 +104,10 @@ pub fn snapshot(app: State<App>) -> Snapshot {
         syncing: state.syncing,
         last_sync: state.last_sync.map(|t| t.as_millisecond()),
         error: state
-            .storage_error
-            .clone()
+            .storage_errors
+            .values()
+            .next()
+            .cloned()
             .or_else(|| state.sync_error.clone()),
         compose: state.compose,
         soon_color: state.settings.soon.color.clone(),
@@ -134,12 +136,14 @@ pub fn snooze(handle: AppHandle, app: State<App>, minutes: u32) {
     let minutes = minutes.clamp(1, 1440);
     let remember = {
         let mut state = app.state();
-        state.snooze_until = Some(Timestamp::now() + SignedDuration::from_mins(minutes.into()));
+        state.agenda.snooze_until =
+            Some(Timestamp::now() + SignedDuration::from_mins(minutes.into()));
         std::mem::replace(&mut state.settings.snooze_minutes, minutes) != minutes
     };
     if remember {
         app.save_settings();
     }
+    app.save_agenda();
     windows::close(&handle, "main");
 }
 
@@ -314,9 +318,11 @@ pub fn get_account(app: State<App>) -> Account {
 #[tauri::command]
 pub fn import_client(handle: AppHandle, app: State<App>, json: String) -> Reply<()> {
     let client = google::parse_client(&json)?;
+    // A sign-in only works with the client it was made with. The calendars and dismissals stay,
+    // since this is most often the same account with a renewed secret.
+    app::abandon_sign_in(&handle);
     if app.state().token.is_some() {
-        // A sign-in only works with the client it was made with.
-        app::sign_out(&handle);
+        app::sign_out(&handle, false);
     }
     app.state().client = Some(client);
     app.save_client();
@@ -349,7 +355,7 @@ pub fn cancel_sign_in(app: State<App>) {
 
 #[tauri::command]
 pub fn sign_out(handle: AppHandle) {
-    app::sign_out(&handle);
+    app::sign_out(&handle, true);
 }
 
 #[derive(Deserialize)]

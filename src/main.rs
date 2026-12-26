@@ -58,11 +58,22 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             build_tray(&handle)?;
-            let signed_in = handle.state::<App>().state().token.is_some();
+            let (signed_in, waiting) = {
+                let app = handle.state::<App>();
+                let state = app.state();
+                let agenda = &state.agenda;
+                (
+                    state.token.is_some(),
+                    agenda.snooze_until.is_none() && agenda.has_active(),
+                )
+            };
             if !signed_in {
                 windows::show_settings(&handle);
             } else if !std::env::args().any(|a| a == windows::autostart::FLAG) {
                 windows::show_main(&handle, true);
+            } else if waiting {
+                // Reminders that were still up when the PC went down.
+                windows::show_main(&handle, false);
             }
             app::run_clock(handle, woken);
             Ok(())

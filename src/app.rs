@@ -9,6 +9,7 @@ use crate::model::{Agenda, Alert, Status, Window, spoken};
 use crate::store::{self, Client, Settings};
 use crate::{sound, windows};
 use jiff::{SignedDuration, Timestamp};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub const DEMO: bool = cfg!(feature = "demo");
 
+const SETTINGS: &str = "settings";
 const AGENDA_FILE: &str = "agenda.bin";
 const CLIENT_FILE: &str = "client.bin";
 const TOKEN_FILE: &str = "token.bin";
@@ -40,9 +42,8 @@ pub struct State {
     pub sync_again: bool,
     pub last_sync: Option<Timestamp>,
     pub sync_error: Option<String>,
-    pub snooze_until: Option<Timestamp>,
-    /// Problems reading or writing saved data.
-    pub storage_error: Option<String>,
+    /// Problems with saved data, by file.
+    pub storage_errors: BTreeMap<&'static str, String>,
     /// The next main window should open with the quick-add box showing.
     pub compose: bool,
     pub failures: u32,
@@ -89,6 +90,7 @@ impl App {
     /// Runs `save` with a copy of what `pick` selects, one save at a time and in order.
     fn persist<T>(
         &self,
+        file: &'static str,
         pick: impl FnOnce(&State) -> T,
         save: impl FnOnce(T) -> store::Result<()>,
     ) {
@@ -97,12 +99,17 @@ impl App {
         }
         let _saving = self.saving.lock().unwrap_or_else(|e| e.into_inner());
         let copy = pick(&self.state());
-        let error = save(copy).err();
-        self.state().storage_error = error;
+        let result = save(copy);
+        let mut state = self.state();
+        match result {
+            Ok(()) => state.storage_errors.remove(file),
+            Err(e) => state.storage_errors.insert(file, e),
+        };
     }
 
     pub fn save_agenda(&self) {
         self.persist(
+            AGENDA_FILE,
             |s| s.agenda.clone(),
             |agenda| store::save_secret(AGENDA_FILE, &agenda),
         );
@@ -110,6 +117,7 @@ impl App {
 
     pub fn save_settings(&self) {
         self.persist(
+            SETTINGS,
             |s| s.settings.clone(),
             |settings| store::save_settings(&settings),
         );
@@ -117,6 +125,7 @@ impl App {
 
     pub fn save_client(&self) {
         self.persist(
+            CLIENT_FILE,
             |s| s.client.clone(),
             |client| match client {
                 Some(client) => store::save_secret(CLIENT_FILE, &client),
@@ -127,6 +136,7 @@ impl App {
 
     pub fn save_token(&self) {
         self.persist(
+            TOKEN_FILE,
             |s| s.token.clone(),
             |token| match token {
                 Some(token) => store::save_secret(TOKEN_FILE, &token),
@@ -137,24 +147,28 @@ impl App {
 }
 
 fn load() -> State {
+    let (settings, problem) = store::load_settings();
+    let mut problems: Vec<String> = problem.into_iter().collect();
     let mut state = State {
-        settings: store::load_settings(),
+        settings,
         ..Default::default()
     };
-    let mut problem = None;
     match store::load_secret(CLIENT_FILE) {
         Ok(client) => state.client = client,
-        Err(e) => problem = Some(e),
+        Err(e) => problems.push(e),
     }
     match store::load_secret(TOKEN_FILE) {
         Ok(token) => state.token = token,
-        Err(e) => problem = Some(e),
+        Err(e) => problems.push(e),
     }
     match store::load_secret(AGENDA_FILE) {
         Ok(agenda) => state.agenda = agenda.unwrap_or_default(),
-        Err(e) => problem = Some(e),
+        Err(e) => problems.push(e),
     }
-    state.storage_error = problem;
+    if !problems.is_empty() {
+        // Under a name no save uses, so it stays up for as long as we run.
+        state.storage_errors.insert("load", problems.join(" "));
+    }
     state
 }
 
@@ -229,18 +243,19 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
         for (alert, event) in &alerts {
             let how = match alert {
                 Alert::Soon => &settings.soon,
-                Alert::Now => &settings.now,
+                Alert::Now | Alert::Missed => &settings.now,
             };
             popup |= how.popup;
             if how.sound {
                 play = Some(settings.sound.clone());
             }
-            if how.speak {
+            // After a week away, nobody wants a week of meetings read out.
+            if how.speak && *alert != Alert::Missed {
                 say.push(spoken(event, now));
             }
         }
-        if state.snooze_until.is_some_and(|until| until <= now) {
-            state.snooze_until = None;
+        if state.agenda.snooze_until.is_some_and(|until| until <= now) {
+            state.agenda.snooze_until = None;
             let still_due = state
                 .agenda
                 .visible()
@@ -254,9 +269,9 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
             }
         }
         if popup {
-            state.snooze_until = None;
+            state.agenda.snooze_until = None;
         }
-        !alerts.is_empty()
+        popup || !alerts.is_empty()
     };
     if popup {
         windows::show_main(handle, false);
@@ -305,8 +320,13 @@ fn sync(handle: &AppHandle, mut session: Session, account: u64) -> Result<(), go
         }
         let first = state.agenda.calendars.is_empty();
         state.agenda.merge_calendars(fetched);
-        let legacy = first.then(Legacy::load).flatten();
-        if let Some(legacy) = &legacy {
+        let calendars = &state.agenda.calendars;
+        let legacy = calendars
+            .iter()
+            .any(|c| c.enabled && !c.carried_over || first)
+            .then(Legacy::load)
+            .flatten();
+        if let Some(legacy) = legacy.as_ref().filter(|_| first) {
             legacy.apply_calendars(&mut state.agenda);
         }
         (state.agenda.calendars.clone(), legacy)
@@ -333,8 +353,14 @@ fn sync(handle: &AppHandle, mut session: Session, account: u64) -> Result<(), go
         match result {
             Ok(events) => {
                 state.agenda.merge_events(&calendar.id, events, window);
-                if let Some(legacy) = &legacy {
-                    legacy.apply_dismissed(&mut state.agenda);
+                if !calendar.carried_over {
+                    if let Some(legacy) = &legacy {
+                        legacy.apply_dismissed(&mut state.agenda, &calendar.id);
+                    }
+                    let mut calendars = state.agenda.calendars.iter_mut();
+                    if let Some(c) = calendars.find(|c| c.id == calendar.id) {
+                        c.carried_over = true;
+                    }
                 }
             }
             Err(google::Error::SignIn) => return Err(google::Error::SignIn),
@@ -453,7 +479,8 @@ pub fn start_sign_in(handle: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-pub fn sign_out(handle: &AppHandle) {
+/// Ends the sign-in. With `forget`, calendars and events go too.
+pub fn sign_out(handle: &AppHandle, forget: bool) {
     let app = handle.state::<App>();
     let token = {
         let mut state = app.state();
@@ -461,8 +488,9 @@ pub fn sign_out(handle: &AppHandle) {
         state.expired = false;
         state.last_sync = None;
         state.sync_error = None;
-        state.snooze_until = None;
-        state.agenda = Agenda::default();
+        if forget {
+            state.agenda = Agenda::default();
+        }
         state.token.take()
     };
     app.save_token();
@@ -471,4 +499,18 @@ pub fn sign_out(handle: &AppHandle) {
     if let Some(token) = token.filter(|_| !DEMO) {
         std::thread::spawn(move || google::revoke(&token));
     }
+}
+
+/// Drops a sign-in that's still open in the browser; its thread then finds itself replaced.
+pub fn abandon_sign_in(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let on_top = {
+        let mut state = app.state();
+        let Some(cancelled) = state.signing_in.take() else {
+            return;
+        };
+        cancelled.store(true, Ordering::Relaxed);
+        state.settings.on_top
+    };
+    windows::set_on_top(handle, on_top);
 }

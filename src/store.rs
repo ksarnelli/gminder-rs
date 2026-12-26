@@ -2,7 +2,7 @@
 //! useless on another PC or to another Windows user.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, io::Write, path::PathBuf};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -128,16 +128,40 @@ fn path(name: &str) -> Result<PathBuf> {
 fn write(name: &str, bytes: &[u8]) -> Result<()> {
     let target = path(name)?;
     let temp = target.with_extension("tmp");
-    fs::write(&temp, bytes)
+    fs::File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            // Without this, a power cut could leave the renamed file empty.
+            file.sync_all()
+        })
         .and_then(|()| fs::rename(&temp, &target))
         .map_err(|e| format!("Can't save {name}: {e}"))
 }
 
 fn read(name: &str) -> Result<Option<Vec<u8>>> {
-    match fs::read(path(name)?) {
+    let path = path(name)?;
+    let mut result = fs::read(&path);
+    // Antivirus and backup tools lock files for a moment.
+    for _ in 0..10 {
+        match &result {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                result = fs::read(&path);
+            }
+            _ => break,
+        }
+    }
+    match result {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Can't read {name}: {e}")),
+    }
+}
+
+/// Keeps a file we can't make sense of, which the next save would otherwise replace.
+fn set_aside(name: &str) {
+    if let Ok(path) = path(name) {
+        let _ = fs::rename(&path, path.with_extension("bad"));
     }
 }
 
@@ -148,13 +172,19 @@ pub fn delete(name: &str) -> Result<()> {
     }
 }
 
-pub fn load_settings() -> Settings {
-    read("settings.json")
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
-        .unwrap_or_default()
-        .sanitized()
+/// The saved settings, or the defaults and what went wrong.
+pub fn load_settings() -> (Settings, Option<String>) {
+    let result = read("settings.json").and_then(|bytes| match bytes {
+        Some(bytes) => serde_json::from_slice::<Settings>(&bytes).map_err(|e| {
+            set_aside("settings.json");
+            format!("The settings were damaged and have been set aside: {e}")
+        }),
+        None => Ok(Settings::default()),
+    });
+    match result {
+        Ok(settings) => (settings.sanitized(), None),
+        Err(e) => (Settings::default(), Some(e)),
+    }
 }
 
 pub fn save_settings(settings: &Settings) -> Result<()> {
@@ -166,10 +196,13 @@ pub fn load_secret<T: DeserializeOwned>(name: &str) -> Result<Option<T>> {
     let Some(sealed) = read(name)? else {
         return Ok(None);
     };
-    let json = unprotect(&sealed)?;
-    serde_json::from_slice(&json)
+    unprotect(&sealed)
+        .and_then(|json| serde_json::from_slice(&json).map_err(|e| e.to_string()))
         .map(Some)
-        .map_err(|e| format!("{name} is damaged: {e}"))
+        .map_err(|e| {
+            set_aside(name);
+            format!("{name} was damaged and has been set aside: {e}")
+        })
 }
 
 pub fn save_secret<T: Serialize>(name: &str, value: &T) -> Result<()> {
