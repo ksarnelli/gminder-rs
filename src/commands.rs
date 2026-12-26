@@ -476,3 +476,13 @@ pub async fn pick_sound(window: WebviewWindow) -> Reply<Option<String>> {
 pub fn test_sound(path: String) {
     sound::play(&path);
 }
+
+#[tauri::command]
+pub fn list_voices() -> Vec<sound::Voice> {
+    sound::voices()
+}
+
+#[tauri::command]
+pub fn test_voice(voice: String) {
+    sound::speak(vec!["Standup starts in 10 minutes".into()], voice);
+}

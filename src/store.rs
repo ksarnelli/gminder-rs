@@ -30,6 +30,8 @@ pub struct Settings {
     pub alert_all_day: bool,
     /// A .wav file; empty means the Windows notification sound.
     pub sound: String,
+    /// The ID of a speech voice; empty means the Windows default.
+    pub voice: String,
     pub snooze_minutes: u32,
     pub last_quick_add: String,
     pub main_bounds: Option<Bounds>,
@@ -82,6 +84,7 @@ impl Default for Settings {
             alert_working_location: false,
             alert_all_day: false,
             sound: String::new(),
+            voice: String::new(),
             snooze_minutes: 5,
             last_quick_add: String::new(),
             main_bounds: None,

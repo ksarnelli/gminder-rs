@@ -23,6 +23,8 @@
     "allow-remove-calendar",
     "allow-list-sounds",
     "allow-pick-sound",
-    "allow-test-sound"
+    "allow-test-sound",
+    "allow-list-voices",
+    "allow-test-voice"
   ]
 }

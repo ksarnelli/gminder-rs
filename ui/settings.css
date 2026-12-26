@@ -91,4 +91,4 @@ button.link {
 #calendar-list .bad { color: var(--bad); }
 #calendar-list .line { min-height: 48px; }
 #calendar-id { width: 250px; }
-#sound { max-width: 220px; }
+#sound, #voice { width: 220px; }

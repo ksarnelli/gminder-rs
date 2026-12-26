@@ -27,6 +27,8 @@ fn main() {
         "list_sounds",
         "pick_sound",
         "test_sound",
+        "list_voices",
+        "test_voice",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("tauri build script failed");

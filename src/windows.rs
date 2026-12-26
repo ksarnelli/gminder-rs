@@ -163,7 +163,7 @@ pub fn show_settings(handle: &AppHandle) {
         let settings = handle.state::<App>().state().settings.clone();
         WebviewWindowBuilder::new(handle, "settings", WebviewUrl::App("settings.html".into()))
             .title("GMinder settings")
-            .inner_size(720.0, 620.0)
+            .inner_size(720.0, 640.0)
             .min_inner_size(560.0, 440.0)
             .center()
             .visible(false)

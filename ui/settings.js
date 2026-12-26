@@ -49,6 +49,8 @@ function fillFields() {
     if (field === document.activeElement && field.type === "number") continue;
     if (field.type === "checkbox") field.checked = read(field.dataset.key);
     else field.value = read(field.dataset.key);
+    // A voice that has since been uninstalled.
+    if (field.id === "voice" && field.selectedIndex < 0) field.value = "";
   }
   drawSound();
 }
@@ -74,15 +76,23 @@ for (const field of fields) {
 // Sound -----------------------------------------------------------------------------------------
 
 const sounds = await invoke("list_sounds");
+const voices = await invoke("list_voices");
 const fileName = (path) => path.split("\\").pop().replace(/\.wav$/i, "");
+
+function option(value, text) {
+  const node = el("option", "", text);
+  node.value = value;
+  return node;
+}
+
+$("#voice").replaceChildren(
+  option("", "Windows default"),
+  ...voices.map(({ id, name }) => option(id, name.replace(/^Microsoft /, ""))),
+);
+$("#play-voice").addEventListener("click", () => invoke("test_voice", { voice: $("#voice").value }));
 
 function drawSound() {
   const paths = settings.sound && !sounds.includes(settings.sound) ? [settings.sound, ...sounds] : sounds;
-  const option = (value, text) => {
-    const node = el("option", "", text);
-    node.value = value;
-    return node;
-  };
   $("#sound").replaceChildren(
     option("", "Windows notification"),
     ...paths.map((path) => option(path, fileName(path))),

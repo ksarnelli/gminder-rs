@@ -238,9 +238,11 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
     let mut popup = false;
     let mut play = None;
     let mut say = Vec::new();
+    let voice;
     let alerts = {
         let mut state = app.state();
         let settings = state.settings.clone();
+        voice = settings.voice.clone();
         let alerts = state.agenda.tick(now, &settings.rules());
         for (alert, event) in &alerts {
             let how = match alert {
@@ -282,7 +284,7 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
         sound::play(&path);
     }
     if !say.is_empty() {
-        sound::speak(say);
+        sound::speak(say, voice);
     }
     if alerts {
         app.save_agenda();

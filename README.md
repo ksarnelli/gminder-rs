@@ -52,6 +52,8 @@ Exit the original app once you've switched, or you'll get every reminder twice.
 | F5 | Refresh |
 | Esc | Hide the window |
 
+Alerts can be read out loud: turn on **Speak** under **Settings > Alerts** and pick a voice there.
+
 A dismissed event stays gone, including any later reminders it has, unless it's moved to a new time.
 
 Declined meetings, working locations and all-day events are listed but don't alert, unless you turn

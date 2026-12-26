@@ -54,6 +54,8 @@ fn main() {
             commands::list_sounds,
             commands::pick_sound,
             commands::test_sound,
+            commands::list_voices,
+            commands::test_voice,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
