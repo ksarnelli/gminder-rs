@@ -86,6 +86,9 @@ cargo test
 cargo run --features demo          # made-up events; no account, network or saved data
 ```
 
+[CHANGELOG.md](CHANGELOG.md) lists what changed, [DECISIONS.md](DECISIONS.md) why it's built this way,
+and [CLAUDE.md](CLAUDE.md) how to test and release it.
+
 | | |
 |---|---|
 | `src/model.rs` | Events and the reminder rules, with no I/O |

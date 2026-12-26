@@ -252,6 +252,8 @@ pub struct SettingsView {
     settings: Settings,
     autostart: bool,
     version: &'static str,
+    /// The commit it was built from and that commit's date.
+    build: &'static str,
 }
 
 #[tauri::command]
@@ -260,6 +262,7 @@ pub fn get_settings(app: State<App>) -> SettingsView {
         settings: app.state().settings.clone(),
         autostart: windows::autostart::is_on(),
         version: env!("CARGO_PKG_VERSION"),
+        build: env!("GMINDER_BUILD"),
     }
 }
 

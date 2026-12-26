@@ -56,7 +56,7 @@ function fillFields() {
 }
 
 async function save() {
-  const { autostart, version, ...rest } = settings;
+  const { autostart, version, build, ...rest } = settings;
   const saved = await attempt("save_settings", { settings: rest, autostart });
   settings = saved ?? await invoke("get_settings");
   fillFields();
@@ -225,7 +225,7 @@ document.addEventListener("keydown", (e) => {
 
 settings = await invoke("get_settings");
 fillFields();
-$("#version").textContent = `Version ${settings.version}`;
+$("#version").textContent = `Version ${settings.version}` + (settings.build && ` (${settings.build})`);
 
 let first = true;
 await start(async (snapshot) => {
