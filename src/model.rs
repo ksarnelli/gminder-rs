@@ -27,6 +27,27 @@ pub enum Alert {
     Missed,
 }
 
+/// The settings that decide what alerts.
+#[derive(Clone, Copy, Debug)]
+pub struct Rules {
+    /// For events without a pop-up reminder of their own.
+    pub soon_minutes: i64,
+    pub dismiss_past: bool,
+    pub declined: bool,
+    pub working_location: bool,
+    pub all_day: bool,
+}
+
+impl Rules {
+    /// Whether an event should never alert. A reminder someone set on one particular all-day
+    /// event is a wish of its own, so that event isn't silenced.
+    fn silence(&self, event: &Event) -> bool {
+        (event.declined && !self.declined)
+            || (event.working_location && !self.working_location)
+            || (event.start.is_date() && !self.all_day && !event.own_reminders)
+    }
+}
+
 /// All-day events have a date and no time zone; everything else is an instant.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +103,17 @@ pub struct Event {
     /// The video meeting, if there is one.
     pub join_url: Option<String>,
     pub reminders: Vec<Reminder>,
+    /// The reminders were set on this event, rather than coming from its calendar.
+    #[serde(default)]
+    pub own_reminders: bool,
+    #[serde(default)]
+    pub declined: bool,
+    /// Not a meeting, but where the user works that day.
+    #[serde(default)]
+    pub working_location: bool,
+    /// Listed, but never alerts. Follows from the settings; see `Rules::silence`.
+    #[serde(default)]
+    pub quiet: bool,
     #[serde(default)]
     pub status: Status,
     /// We knew of the event before it started, so missing it would be our fault.
@@ -101,12 +133,25 @@ impl Event {
     }
 
     /// Moves the event to the status it should have at `now` and says whether to alert.
-    pub fn tick(&mut self, now: Timestamp, soon_minutes: i64) -> Option<Alert> {
+    pub fn tick(&mut self, now: Timestamp, rules: &Rules) -> Option<Alert> {
+        self.quiet = rules.silence(self);
         if self.status == Status::Dismissed {
             return None;
         }
         let before = self.status;
         let start = self.start.instant();
+
+        if self.quiet {
+            self.status = if now < start {
+                Status::Future
+            } else if now < self.effective_end() {
+                Status::Now
+            } else {
+                // It was never announced, so there's nothing for the user to dismiss.
+                Status::Dismissed
+            };
+            return None;
+        }
 
         if now >= start {
             self.status = if now < self.effective_end() {
@@ -116,6 +161,8 @@ impl Event {
             };
             return match (before, self.status) {
                 (Status::Now, Status::Now) => None,
+                // An all-day event starts at midnight, which is no time to be told.
+                (_, Status::Now) if self.start.is_date() && !rules.all_day => None,
                 (_, Status::Now) => Some(Alert::Now),
                 (Status::Future, _) if self.known_ahead => {
                     self.missed = true;
@@ -129,7 +176,7 @@ impl Event {
         let due = |minutes: i64| start - SignedDuration::from_mins(minutes) <= now;
         let mut newly_fired = false;
         let soon = if self.reminders.is_empty() {
-            due(soon_minutes)
+            due(rules.soon_minutes)
         } else {
             for reminder in &mut self.reminders {
                 if !reminder.fired && due(reminder.minutes) {
@@ -163,6 +210,7 @@ impl Event {
             status,
             known_ahead: self.known_ahead && !moved,
             missed: self.missed && !moved,
+            quiet: self.quiet,
             ..fresh
         };
     }
@@ -242,7 +290,7 @@ impl Agenda {
     pub fn has_active(&self) -> bool {
         self.visible()
             .iter()
-            .any(|e| matches!(e.status, Status::Soon | Status::Now))
+            .any(|e| !e.quiet && matches!(e.status, Status::Soon | Status::Now))
     }
 
     pub fn calendar(&self, id: &str) -> Option<&Calendar> {
@@ -307,28 +355,23 @@ impl Agenda {
     }
 
     /// Advances every event. Returns the alerts to raise, one per meeting.
-    pub fn tick(
-        &mut self,
-        now: Timestamp,
-        soon_minutes: i64,
-        dismiss_past: bool,
-    ) -> Vec<(Alert, Event)> {
+    pub fn tick(&mut self, now: Timestamp, rules: &Rules) -> Vec<(Alert, Event)> {
         let off = self.switched_off();
         let mut alerts: Vec<(Alert, Event)> = Vec::new();
         for event in &mut self.events {
             if off.contains(&event.calendar_id) {
                 // Keep up silently, so that switching it on doesn't raise everything it missed.
-                event.tick(now, soon_minutes);
+                event.tick(now, rules);
                 event.missed = false;
                 continue;
             }
-            if let Some(alert) = event.tick(now, soon_minutes)
+            if let Some(alert) = event.tick(now, rules)
                 && !alerts.iter().any(|(_, e)| e.same_meeting(event))
             {
                 alerts.push((alert, event.clone()));
             }
             // One that went by unannounced stays until the user has seen it.
-            if dismiss_past && event.status == Status::Past && !event.missed {
+            if rules.dismiss_past && event.status == Status::Past && !event.missed {
                 event.status = Status::Dismissed;
             }
         }
@@ -365,6 +408,7 @@ impl Agenda {
     pub fn visible(&self) -> Vec<&Event> {
         let off = self.switched_off();
         let urgency = |e: &Event| match e.status {
+            _ if e.quiet => 4,
             Status::Now => 0,
             Status::Soon => 1,
             Status::Past => 2,
@@ -425,6 +469,80 @@ pub fn spoken(event: &Event, now: Timestamp) -> String {
 mod tests {
     use super::*;
 
+    const LOUD: Rules = Rules {
+        soon_minutes: 15,
+        dismiss_past: false,
+        declined: true,
+        working_location: true,
+        all_day: true,
+    };
+    const TIDY: Rules = Rules {
+        dismiss_past: true,
+        ..LOUD
+    };
+    const DEFAULT: Rules = Rules {
+        declined: false,
+        working_location: false,
+        all_day: false,
+        ..LOUD
+    };
+
+    fn all_day(id: &str, reminders: &[i64]) -> Event {
+        let date = jiff::civil::date(2026, 6, 10);
+        Event {
+            start: EventTime::Date(date),
+            end: EventTime::Date(date.tomorrow().unwrap()),
+            ..event(id, at(10, 0, 0), 0, reminders)
+        }
+    }
+
+    #[test]
+    fn silenced_events_are_listed_but_never_alert() {
+        let mut declined = event("declined", at(10, 10, 0), 30, &[10]);
+        declined.declined = true;
+        declined.own_reminders = true;
+        let mut office = event("office", at(10, 10, 0), 30, &[]);
+        office.working_location = true;
+        for e in [declined, office, all_day("holiday", &[10])] {
+            let mut a = agenda(vec![e.clone()]);
+            for time in [at(9, 23, 50), at(10, 0, 0), at(10, 9, 55), at(10, 10, 5)] {
+                assert!(a.tick(time, &DEFAULT).is_empty(), "{}", e.id);
+                assert_eq!(a.visible().len(), 1, "{}", e.id);
+                assert!(!a.has_active(), "{}", e.id);
+            }
+            a.tick(at(11, 0, 0), &DEFAULT);
+            assert!(a.visible().is_empty(), "{} leaves by itself", e.id);
+
+            let mut a = agenda(vec![e.clone()]);
+            let alerts =
+                [at(9, 23, 50), at(10, 9, 55), at(10, 10, 5)].map(|time| a.tick(time, &LOUD).len());
+            assert!(alerts.iter().sum::<usize>() >= 2, "{} when allowed", e.id);
+        }
+    }
+
+    #[test]
+    fn a_reminder_set_on_an_all_day_event_still_alerts() {
+        let mut e = all_day("birthday", &[600]);
+        e.own_reminders = true;
+        let mut a = agenda(vec![e]);
+        assert!(a.tick(at(9, 13, 59), &DEFAULT).is_empty());
+        assert_eq!(a.tick(at(9, 14, 0), &DEFAULT)[0].0, Alert::Soon);
+        assert!(a.tick(at(10, 0, 0), &DEFAULT).is_empty(), "not at midnight");
+        assert!(a.has_active());
+    }
+
+    #[test]
+    fn switching_an_alert_setting_applies_at_once() {
+        let mut e = event("a", at(10, 10, 0), 30, &[10]);
+        e.declined = true;
+        let mut a = agenda(vec![e]);
+        assert!(a.tick(at(10, 9, 55), &DEFAULT).is_empty());
+        assert_eq!(a.tick(at(10, 9, 56), &LOUD).len(), 1);
+        assert!(a.has_active());
+        a.tick(at(10, 9, 57), &DEFAULT);
+        assert!(!a.has_active());
+    }
+
     fn at(day: i8, hour: i8, minute: i8) -> Timestamp {
         jiff::civil::date(2026, 6, day)
             .at(hour, minute, 0, 0)
@@ -450,6 +568,10 @@ mod tests {
                     fired: false,
                 })
                 .collect(),
+            own_reminders: false,
+            declined: false,
+            working_location: false,
+            quiet: false,
             status: Status::Future,
             known_ahead: false,
             missed: false,
@@ -476,39 +598,39 @@ mod tests {
     #[test]
     fn walks_through_every_status() {
         let mut e = event("a", at(10, 10, 0), 30, &[10]);
-        assert_eq!(e.tick(at(10, 9, 49), 15), None);
+        assert_eq!(e.tick(at(10, 9, 49), &LOUD), None);
         assert_eq!(e.status, Status::Future);
-        assert_eq!(e.tick(at(10, 9, 50), 15), Some(Alert::Soon));
-        assert_eq!(e.tick(at(10, 9, 51), 15), None, "alerts once");
-        assert_eq!(e.tick(at(10, 10, 0), 15), Some(Alert::Now));
-        assert_eq!(e.tick(at(10, 10, 29), 15), None);
-        assert_eq!(e.tick(at(10, 10, 30), 15), None);
+        assert_eq!(e.tick(at(10, 9, 50), &LOUD), Some(Alert::Soon));
+        assert_eq!(e.tick(at(10, 9, 51), &LOUD), None, "alerts once");
+        assert_eq!(e.tick(at(10, 10, 0), &LOUD), Some(Alert::Now));
+        assert_eq!(e.tick(at(10, 10, 29), &LOUD), None);
+        assert_eq!(e.tick(at(10, 10, 30), &LOUD), None);
         assert_eq!(e.status, Status::Past);
     }
 
     #[test]
     fn soon_setting_only_applies_without_reminders() {
         let mut bare = event("a", at(10, 10, 0), 30, &[]);
-        assert_eq!(bare.tick(at(10, 9, 44), 15), None);
-        assert_eq!(bare.tick(at(10, 9, 45), 15), Some(Alert::Soon));
+        assert_eq!(bare.tick(at(10, 9, 44), &LOUD), None);
+        assert_eq!(bare.tick(at(10, 9, 45), &LOUD), Some(Alert::Soon));
         let mut own = event("b", at(10, 10, 0), 30, &[5]);
-        assert_eq!(own.tick(at(10, 9, 50), 15), None);
+        assert_eq!(own.tick(at(10, 9, 50), &LOUD), None);
     }
 
     #[test]
     fn each_reminder_alerts() {
         let mut e = event("a", at(10, 10, 0), 30, &[60, 10]);
-        assert_eq!(e.tick(at(10, 9, 0), 15), Some(Alert::Soon));
-        assert_eq!(e.tick(at(10, 9, 30), 15), None);
-        assert_eq!(e.tick(at(10, 9, 50), 15), Some(Alert::Soon));
+        assert_eq!(e.tick(at(10, 9, 0), &LOUD), Some(Alert::Soon));
+        assert_eq!(e.tick(at(10, 9, 30), &LOUD), None);
+        assert_eq!(e.tick(at(10, 9, 50), &LOUD), Some(Alert::Soon));
     }
 
     #[test]
     fn zero_length_event_still_alerts() {
         let mut e = event("a", at(10, 10, 0), 0, &[]);
-        e.tick(at(10, 9, 50), 15);
-        assert_eq!(e.tick(at(10, 10, 0), 15), Some(Alert::Now));
-        e.tick(at(10, 10, 1), 15);
+        e.tick(at(10, 9, 50), &LOUD);
+        assert_eq!(e.tick(at(10, 10, 0), &LOUD), Some(Alert::Now));
+        e.tick(at(10, 10, 1), &LOUD);
         assert_eq!(e.status, Status::Past);
     }
 
@@ -516,29 +638,29 @@ mod tests {
     fn dismissed_stays_quiet_until_the_event_moves() {
         let start = at(10, 10, 0);
         let mut a = agenda(vec![event("a", start, 30, &[10])]);
-        a.tick(at(10, 9, 50), 15, false);
+        a.tick(at(10, 9, 50), &LOUD);
         a.dismiss(&[("cal".into(), "a".into())]);
         assert!(a.visible().is_empty());
-        assert!(a.tick(at(10, 10, 0), 15, false).is_empty());
+        assert!(a.tick(at(10, 10, 0), &LOUD).is_empty());
 
         a.merge_events("cal", vec![event("a", start, 45, &[10])], window());
         assert_eq!(a.events[0].status, Status::Dismissed, "still the same time");
 
         a.merge_events("cal", vec![event("a", at(10, 14, 0), 30, &[10])], window());
         assert_eq!(a.visible().len(), 1, "moved, so it is back");
-        assert_eq!(a.tick(at(10, 13, 50), 15, false).len(), 1);
+        assert_eq!(a.tick(at(10, 13, 50), &LOUD).len(), 1);
     }
 
     #[test]
     fn refresh_does_not_repeat_alerts() {
         let start = at(10, 10, 0);
         let mut a = agenda(vec![event("a", start, 30, &[60, 10])]);
-        assert_eq!(a.tick(at(10, 9, 5), 15, false).len(), 1);
+        assert_eq!(a.tick(at(10, 9, 5), &LOUD).len(), 1);
         a.merge_events("cal", vec![event("a", start, 30, &[60, 10])], window());
-        assert!(a.tick(at(10, 9, 6), 15, false).is_empty());
+        assert!(a.tick(at(10, 9, 6), &LOUD).is_empty());
         // A reminder added later, already due, does alert.
         a.merge_events("cal", vec![event("a", start, 30, &[60, 55, 10])], window());
-        assert_eq!(a.tick(at(10, 9, 7), 15, false).len(), 1);
+        assert_eq!(a.tick(at(10, 9, 7), &LOUD).len(), 1);
     }
 
     #[test]
@@ -574,30 +696,30 @@ mod tests {
             event("dismissed", at(10, 12, 0), 30, &[]),
             event("went by", at(10, 9, 0), 30, &[]),
         ]);
-        a.tick(at(10, 8, 0), 15, false);
+        a.tick(at(10, 8, 0), &LOUD);
         a.dismiss(&[("cal".into(), "dismissed".into())]);
         a.calendars[0].enabled = false;
         a.drop_orphans();
-        assert!(a.tick(at(10, 10, 0), 15, false).is_empty());
+        assert!(a.tick(at(10, 10, 0), &LOUD).is_empty());
         a.calendars[0].enabled = true;
-        assert!(a.tick(at(10, 11, 50), 15, false).is_empty());
+        assert!(a.tick(at(10, 11, 50), &LOUD).is_empty());
         assert_eq!(a.visible().len(), 1);
     }
 
     #[test]
     fn an_event_slept_through_still_alerts() {
         let mut a = agenda(vec![event("a", at(10, 9, 30), 30, &[10])]);
-        a.tick(at(10, 9, 0), 15, true);
-        let alerts = a.tick(at(10, 11, 0), 15, true);
+        a.tick(at(10, 9, 0), &TIDY);
+        let alerts = a.tick(at(10, 11, 0), &TIDY);
         assert_eq!(alerts[0].0, Alert::Missed);
-        assert!(a.tick(at(10, 11, 1), 15, true).is_empty(), "alerts once");
+        assert!(a.tick(at(10, 11, 1), &TIDY).is_empty(), "alerts once");
         assert_eq!(a.visible().len(), 1, "not dismissed before it was seen");
     }
 
     #[test]
     fn events_first_downloaded_after_they_ended_are_silent() {
         let mut a = agenda(vec![event("a", at(10, 9, 30), 30, &[10])]);
-        assert!(a.tick(at(10, 11, 0), 15, false).is_empty());
+        assert!(a.tick(at(10, 11, 0), &LOUD).is_empty());
     }
 
     #[test]
@@ -607,7 +729,7 @@ mod tests {
         let mut two = event("a", at(10, 10, 0), 30, &[]);
         two.id = "b".into();
         let mut a = agenda(vec![one, two]);
-        assert_eq!(a.tick(at(10, 9, 45), 15, false).len(), 1);
+        assert_eq!(a.tick(at(10, 9, 45), &LOUD).len(), 1);
         assert_eq!(a.visible().len(), 1);
         assert!(a.has_active());
     }
@@ -619,7 +741,7 @@ mod tests {
         two.calendar_id = "other".into();
         let mut a = agenda(vec![one, two]);
         assert_eq!(a.visible().len(), 1);
-        assert_eq!(a.tick(at(10, 9, 50), 15, false).len(), 1);
+        assert_eq!(a.tick(at(10, 9, 50), &LOUD).len(), 1);
         a.dismiss(&[("cal".into(), "a".into())]);
         assert!(a.visible().is_empty(), "the copy must not pop up instead");
     }
@@ -627,7 +749,7 @@ mod tests {
     #[test]
     fn past_events_can_dismiss_themselves() {
         let mut a = agenda(vec![event("a", at(10, 7, 0), 30, &[])]);
-        a.tick(at(10, 8, 0), 15, true);
+        a.tick(at(10, 8, 0), &TIDY);
         assert!(a.visible().is_empty());
     }
 
@@ -673,8 +795,8 @@ mod tests {
         all_day.end = EventTime::Date(date.tomorrow().unwrap());
         let a = agenda(vec![event("a", at(10, 0, 0), 30, &[]), all_day.clone()]);
         assert_eq!(a.visible()[0].id, "z");
-        assert_eq!(all_day.tick(at(10, 23, 59), 15), Some(Alert::Now));
-        all_day.tick(at(11, 0, 0), 15);
+        assert_eq!(all_day.tick(at(10, 23, 59), &LOUD), Some(Alert::Now));
+        all_day.tick(at(11, 0, 0), &LOUD);
         assert_eq!(all_day.status, Status::Past);
     }
 

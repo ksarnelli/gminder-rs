@@ -48,6 +48,10 @@ Exit the original app once you've switched, or you'll get every reminder twice.
 
 A dismissed event stays gone, including any later reminders it has, unless it's moved to a new time.
 
+Declined meetings, working locations and all-day events are listed but don't alert, unless you turn
+them on under **Settings > Alerts**. An all-day event with a pop-up reminder of its own still alerts
+for that reminder.
+
 ## Security
 
 - The Google sign-in, the OAuth client and the saved events are encrypted with Windows DPAPI, for

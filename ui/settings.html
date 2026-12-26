@@ -92,6 +92,20 @@
       </div>
       <div class="card">
         <label class="line">
+          <span class="grow"><b>Alert for declined meetings</b><small>They're listed either way, as are the two below</small></span>
+          <input type="checkbox" data-key="alert_declined">
+        </label>
+        <label class="line">
+          <span class="grow"><b>Alert for working locations</b><small>Entries that say where you're working, such as Home or Office</small></span>
+          <input type="checkbox" data-key="alert_working_location">
+        </label>
+        <label class="line">
+          <span class="grow"><b>Alert for all-day events</b><small>Including at midnight. A pop-up reminder set on the event itself always alerts</small></span>
+          <input type="checkbox" data-key="alert_all_day">
+        </label>
+      </div>
+      <div class="card">
+        <label class="line">
           <span class="grow"><b>Default reminder</b><small>For events without a pop-up reminder of their own</small></span>
           <input type="number" data-key="soon_minutes" min="1" max="1440" required> minutes
         </label>

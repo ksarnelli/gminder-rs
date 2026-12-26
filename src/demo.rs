@@ -29,6 +29,10 @@ pub fn state() -> State {
                 minutes: 10,
                 fired: false,
             }],
+            own_reminders: false,
+            declined: false,
+            working_location: false,
+            quiet: false,
             status: Status::Future,
             known_ahead: false,
             missed: false,
@@ -46,6 +50,20 @@ pub fn state() -> State {
     let mut settings = crate::store::Settings::default();
     settings.soon.sound = false;
     settings.now.sound = false;
+    let mut office = timed("9", "work", "Office", "", now, 0);
+    office.start = EventTime::Date(crate::model::local_date(now));
+    office.end = birthday.start;
+    office.working_location = true;
+    let mut declined = timed(
+        "10",
+        "work",
+        "Optional sync",
+        "Room 2",
+        now + SignedDuration::from_mins(5),
+        30,
+    );
+    declined.declined = true;
+
     State {
         settings,
         token: Some("demo".into()),
@@ -97,6 +115,8 @@ pub fn state() -> State {
                     90,
                 ),
                 birthday,
+                office,
+                declined,
                 timed(
                     "6",
                     "work",

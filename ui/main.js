@@ -5,11 +5,11 @@ const selected = new Set();
 let snapshot;
 let anchor = null; // Where a Shift selection starts.
 
-const isDue = (event) => event.status !== "future";
+const isDue = (event) => !event.quiet && event.status !== "future";
 const chosen = () => snapshot.events.filter((e) => selected.has(keyOf(e)));
 const act = (command, args) => invoke(command, args).catch((e) => showBanner(String(e)));
 
-const isActive = (event) => event.status === "soon" || event.status === "now";
+const isActive = (event) => !event.quiet && (event.status === "soon" || event.status === "now");
 
 function draw(next) {
   const wasActive = new Set(snapshot?.events.filter(isActive).map(keyOf));
@@ -39,7 +39,7 @@ function drawHeader() {
   const due = snapshot.events.filter(isActive).length;
   $("#headline").textContent = due ? `${due} reminder${due === 1 ? "" : "s"}` : "Nothing due";
 
-  const upcoming = snapshot.events.find((e) => !e.all_day && e.start > Date.now());
+  const upcoming = snapshot.events.find((e) => !e.quiet && !e.all_day && e.start > Date.now());
   let status = "";
   if (snapshot.syncing) status = "Refreshing…";
   else if (!due && upcoming) status = `Next: ${upcoming.title || "(No title)"} in ${duration(upcoming.start - Date.now())}`;

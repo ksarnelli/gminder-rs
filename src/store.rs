@@ -1,6 +1,7 @@
 //! Saved state. Everything except plain preferences is encrypted with DPAPI, so the files are
 //! useless on another PC or to another Windows user.
 
+use crate::model::Rules;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, io, io::Write, path::PathBuf};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
@@ -23,6 +24,10 @@ pub struct Settings {
     pub soon: AlertSettings,
     pub now: AlertSettings,
     pub dismiss_past: bool,
+    /// Whether these alert at all; they're listed either way.
+    pub alert_declined: bool,
+    pub alert_working_location: bool,
+    pub alert_all_day: bool,
     /// A .wav file; empty means the Windows notification sound.
     pub sound: String,
     pub snooze_minutes: u32,
@@ -73,6 +78,9 @@ impl Default for Settings {
             soon: alert("#e8a317"),
             now: alert("#e5534b"),
             dismiss_past: false,
+            alert_declined: false,
+            alert_working_location: false,
+            alert_all_day: false,
             sound: String::new(),
             snooze_minutes: 5,
             last_quick_add: String::new(),
@@ -82,6 +90,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn rules(&self) -> Rules {
+        Rules {
+            soon_minutes: self.soon_minutes.into(),
+            dismiss_past: self.dismiss_past,
+            declined: self.alert_declined,
+            working_location: self.alert_working_location,
+            all_day: self.alert_all_day,
+        }
+    }
+
     /// Pulls every value into its valid range. Settings come from a file and from the UI.
     pub fn sanitized(mut self) -> Self {
         self.refresh_minutes = self.refresh_minutes.clamp(1, 1440);

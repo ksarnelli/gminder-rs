@@ -190,7 +190,7 @@ fn update_tooltip(handle: &AppHandle) {
                 .agenda
                 .visible()
                 .into_iter()
-                .find(|e| e.start.instant() > now && !e.start.is_date())
+                .find(|e| e.start.instant() > now && !e.start.is_date() && !e.quiet)
                 .map_or_else(|| "GMinder".to_owned(), |e| spoken(e, now))
         }
     };
@@ -220,7 +220,11 @@ pub fn run_clock(handle: AppHandle, woken: Receiver<()>) {
             let to_minute = 60_000 - now.as_millisecond().rem_euclid(60_000);
             let wait = StdDuration::from_millis(to_minute.clamp(5, 15_000).unsigned_abs());
             match woken.recv_timeout(wait) {
-                Ok(()) => while woken.try_recv().is_ok() {},
+                Ok(()) => {
+                    while woken.try_recv().is_ok() {}
+                    // Whatever changed may show, even if nothing alerts.
+                    last_minute = None;
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -237,9 +241,7 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
     let alerts = {
         let mut state = app.state();
         let settings = state.settings.clone();
-        let alerts = state
-            .agenda
-            .tick(now, settings.soon_minutes.into(), settings.dismiss_past);
+        let alerts = state.agenda.tick(now, &settings.rules());
         for (alert, event) in &alerts {
             let how = match alert {
                 Alert::Soon => &settings.soon,
@@ -260,7 +262,7 @@ fn tick(handle: &AppHandle, now: Timestamp) -> bool {
                 .agenda
                 .visible()
                 .iter()
-                .any(|e| matches!(e.status, Status::Soon | Status::Now | Status::Past));
+                .any(|e| !e.quiet && e.status != Status::Future);
             if still_due {
                 popup = true;
                 if settings.soon.sound || settings.now.sound {

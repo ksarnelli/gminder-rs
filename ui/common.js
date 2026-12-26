@@ -89,10 +89,10 @@ export function renderAgenda(list, events, decorate) {
     day.append(el("h2", "", name), el("span", "muted", group.note));
     nodes.push(day);
     for (const event of group.events) {
-      const row = el("div", `event ${event.status}`);
+      const row = el("div", `event ${event.quiet ? "quiet" : event.status}`);
       row.style.setProperty("--calendar", event.color);
       row.dataset.key = keyOf(event);
-      const meta = [range(event), event.location, event.calendar].filter(Boolean).join("  ·  ");
+      const meta = [event.declined && "Declined", range(event), event.location, event.calendar].filter(Boolean).join("  ·  ");
       row.append(
         el("span", "bar"),
         el("span", "title clip", event.title || "(No title)"),

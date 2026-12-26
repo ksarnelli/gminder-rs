@@ -21,6 +21,8 @@ pub struct EventView {
     calendar: String,
     color: String,
     status: Status,
+    quiet: bool,
+    declined: bool,
     all_day: bool,
     /// Milliseconds since 1970.
     start: i64,
@@ -67,6 +69,8 @@ fn view(event: &Event, calendar: Option<&Calendar>) -> EventView {
         calendar: calendar.map_or_else(String::new, |c| c.display_name().into()),
         color: calendar.map_or_else(|| "#4285f4".into(), |c| c.display_color().into()),
         status: event.status,
+        quiet: event.quiet,
+        declined: event.declined,
         all_day: matches!(event.start, EventTime::Date(_)),
         start: event.start.instant().as_millisecond(),
         end: event.end.instant().as_millisecond(),

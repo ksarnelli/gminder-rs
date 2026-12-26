@@ -357,6 +357,20 @@ struct ApiEvent {
     start: Option<ApiTime>,
     end: Option<ApiTime>,
     reminders: Option<ApiReminders>,
+    #[serde(default)]
+    event_type: String,
+    #[serde(default)]
+    attendees: Vec<ApiAttendee>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiAttendee {
+    /// This is the person whose calendar it is.
+    #[serde(default, rename = "self")]
+    is_self: bool,
+    #[serde(default)]
+    response_status: String,
 }
 
 #[derive(Deserialize)]
@@ -475,12 +489,15 @@ impl Session {
             &[
                 ("singleEvents", "true"),
                 ("maxResults", "2500"),
+                // Only the calendar's owner; nobody else's answer matters here.
+                ("maxAttendees", "1"),
                 ("timeMin", &window.from.to_string()),
                 ("timeMax", &window.to.to_string()),
                 (
                     "fields",
                     "nextPageToken,items(id,status,summary,location,htmlLink,hangoutLink,\
-                     conferenceData/entryPoints(entryPointType,uri),start,end,reminders)",
+                     conferenceData/entryPoints(entryPointType,uri),start,end,reminders,\
+                     eventType,attendees(self,responseStatus))",
                 ),
             ],
         )?;
@@ -561,6 +578,10 @@ fn convert_event(e: ApiEvent, calendar: &Calendar) -> Option<Event> {
         (None, Some(date)) => Some(EventTime::Date(date)),
         (None, None) => None,
     };
+    let own_reminders = e
+        .reminders
+        .as_ref()
+        .is_some_and(|r| !r.use_default && r.overrides.iter().any(|o| o.method == "popup"));
     let reminders = match e.reminders {
         Some(r) if r.use_default => calendar.default_reminders.clone(),
         Some(r) => popups(r.overrides),
@@ -588,6 +609,13 @@ fn convert_event(e: ApiEvent, calendar: &Calendar) -> Option<Event> {
                 fired: false,
             })
             .collect(),
+        own_reminders,
+        declined: e
+            .attendees
+            .iter()
+            .any(|a| a.is_self && a.response_status == "declined"),
+        working_location: e.event_type == "workingLocation",
+        quiet: false,
         status: Status::Future,
         known_ahead: false,
         missed: false,
@@ -748,11 +776,13 @@ mod tests {
               {"id":"1","summary":" Standup ","htmlLink":"https://www.google.com/calendar/event?eid=1",
                "start":{"dateTime":"2026-06-10T10:00:00-04:00","timeZone":"America/New_York"},
                "end":{"dateTime":"2026-06-10T10:15:00-04:00"},
-               "reminders":{"useDefault":true},
+               "reminders":{"useDefault":true},"eventType":"default",
+               "attendees":[{"self":true,"responseStatus":"declined"}],
                "conferenceData":{"entryPoints":[{"entryPointType":"phone","uri":"tel:+1"},
                  {"entryPointType":"video","uri":"https://meet.google.com/abc"}]}},
               {"id":"2","start":{"date":"2026-06-11"},"end":{"date":"2026-06-12"},
-               "htmlLink":"file:///evil",
+               "htmlLink":"file:///evil","eventType":"workingLocation",
+               "attendees":[{"responseStatus":"declined"}],
                "reminders":{"useDefault":false,"overrides":[{"method":"email","minutes":5},
                  {"method":"popup","minutes":30}]}},
               {"id":"3","status":"cancelled"}]}"#,
@@ -770,6 +800,9 @@ mod tests {
             events[0].join_url.as_deref(),
             Some("https://meet.google.com/abc")
         );
+        assert!(events[0].declined && !events[0].working_location);
+        assert!(!events[0].own_reminders && events[1].own_reminders);
+        assert!(!events[1].declined && events[1].working_location);
         assert!(events[1].start.is_date());
         assert_eq!(events[1].url, None);
         assert_eq!(events[1].reminders.len(), 1);
