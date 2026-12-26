@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "flyout",
+  "description": "The small agenda that opens from the tray icon",
+  "windows": ["flyout"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-snapshot",
+    "allow-ui-ready",
+    "allow-open-event",
+    "allow-open-window",
+    "allow-close-window"
+  ]
+}

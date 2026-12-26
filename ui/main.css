@@ -1,0 +1,36 @@
+body { display: flex; flex-direction: column; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 12px 10px 18px;
+}
+
+.banner { margin: 0 12px 8px; }
+
+#compose {
+  display: grid;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+#compose-error { color: var(--bad); }
+
+#agenda { flex: 1; min-height: 0; padding: 0 12px 8px; }
+
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+
+.busy .icon { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .busy .icon { animation: none; opacity: .5; } }

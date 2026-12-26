@@ -1,0 +1,10 @@
+body { display: flex; flex-direction: column; }
+#agenda { flex: 1; min-height: 0; padding: 12px; }
+footer {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+.event { cursor: pointer; }

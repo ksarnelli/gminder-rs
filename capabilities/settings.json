@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "Settings, account and calendars",
+  "windows": ["settings"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-snapshot",
+    "allow-ui-ready",
+    "allow-clear-events",
+    "allow-close-window",
+    "allow-get-settings",
+    "allow-save-settings",
+    "allow-get-account",
+    "allow-import-client",
+    "allow-open-setup-page",
+    "allow-sign-in",
+    "allow-cancel-sign-in",
+    "allow-sign-out",
+    "allow-update-calendar",
+    "allow-add-calendar",
+    "allow-remove-calendar",
+    "allow-list-sounds",
+    "allow-pick-sound",
+    "allow-test-sound"
+  ]
+}

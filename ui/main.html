@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GMinder</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="main.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header>
+    <div class="grow">
+      <h1 id="headline" class="clip"></h1>
+      <p id="status" class="muted small clip"></p>
+    </div>
+    <button id="add" class="plain" title="Add event (Ctrl+N)" aria-label="Add event"><span class="icon">&#xE710;</span></button>
+    <button id="refresh" class="plain" title="Refresh (F5)" aria-label="Refresh"><span class="icon">&#xE72C;</span></button>
+    <button id="settings" class="plain" title="Settings" aria-label="Settings"><span class="icon">&#xE713;</span></button>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden>
+    <span class="grow"></span>
+    <button hidden>Sign in</button>
+  </div>
+
+  <form id="compose" hidden>
+    <input id="what" placeholder="Dinner with Michael 7pm tomorrow" aria-label="Event" autocomplete="off" maxlength="500" required>
+    <div class="row">
+      <select id="calendar" class="grow" aria-label="Calendar"></select>
+      <input id="date" type="date" title="Date (optional)" aria-label="Date, optional">
+    </div>
+    <div class="row">
+      <span id="compose-error" class="small grow" role="alert"></span>
+      <button type="button" id="compose-cancel">Cancel</button>
+      <button class="primary">Add event</button>
+    </div>
+  </form>
+
+  <main id="agenda" class="agenda" role="listbox" aria-multiselectable="true" aria-label="Events" tabindex="0"></main>
+
+  <footer>
+    <button id="dismiss" class="primary">Dismiss</button>
+    <button id="join">Join</button>
+    <button id="open">Open</button>
+    <span class="grow"></span>
+    <select id="minutes" aria-label="Snooze for"></select>
+    <button id="snooze">Snooze</button>
+  </footer>
+</body>
+</html>

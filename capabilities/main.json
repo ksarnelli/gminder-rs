@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The reminder window",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-snapshot",
+    "allow-ui-ready",
+    "allow-dismiss",
+    "allow-snooze",
+    "allow-open-event",
+    "allow-refresh",
+    "allow-quick-add",
+    "allow-composed",
+    "allow-open-window",
+    "allow-close-window"
+  ]
+}
